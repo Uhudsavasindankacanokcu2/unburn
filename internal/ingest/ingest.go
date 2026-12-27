@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -40,16 +41,16 @@ type Turn struct {
 
 // Session represents a parsed local agent transcript (Claude Code, Codex, Gemini/Antigravity, or generic JSONL).
 type Session struct {
-	Path      string `json:"path"`
-	Harness   string `json:"harness"`
-	Model     string `json:"model"`
-	Turns     []Turn `json:"turns"`
-	TotalIn   int64  `json:"input_tokens"`
-	CacheRead int64  `json:"cache_read_tokens"`
-	CacheWrt  int64  `json:"cache_write_tokens"`
-	TotalOut  int64  `json:"output_tokens"`
-	Reasoning int64  `json:"reasoning_tokens"`
-	CostUSD   float64 `json:"cost_usd"`
+	Path      string    `json:"path"`
+	Harness   string    `json:"harness"`
+	Model     string    `json:"model"`
+	Turns     []Turn    `json:"turns"`
+	TotalIn   int64     `json:"input_tokens"`
+	CacheRead int64     `json:"cache_read_tokens"`
+	CacheWrt  int64     `json:"cache_write_tokens"`
+	TotalOut  int64     `json:"output_tokens"`
+	Reasoning int64     `json:"reasoning_tokens"`
+	CostUSD   float64   `json:"cost_usd"`
 	ModTime   time.Time `json:"mod_time"`
 }
 
@@ -75,6 +76,20 @@ func ParseSessionFile(path string, redact bool, priceIn, priceOut float64) (*Ses
 		ModTime: info.ModTime(),
 	}
 
+	// Fast-path: check if file is a full OTLP JSON trace export ({"resourceSpans": [...]})
+	if rawAll, rerr := os.ReadFile(path); rerr == nil {
+		trimmed := strings.TrimSpace(string(rawAll))
+		if strings.HasPrefix(trimmed, "{") && strings.Contains(trimmed, `"resourceSpans"`) {
+			if otlpTurns, harness, model, ok := parseOTLPGenAIJSON([]byte(trimmed), redact); ok && len(otlpTurns) > 0 {
+				sess.Harness = harness
+				sess.Model = model
+				sess.Turns = otlpTurns
+				finalizeSessionTotals(sess, priceIn, priceOut)
+				return sess, nil
+			}
+		}
+	}
+
 	sc := bufio.NewScanner(f)
 	sc.Buffer(make([]byte, 64*1024), 16*1024*1024)
 
@@ -90,6 +105,24 @@ func ParseSessionFile(path string, redact bool, priceIn, priceOut float64) (*Ses
 		var obj map[string]any
 		if err := json.Unmarshal([]byte(line), &obj); err != nil {
 			continue
+		}
+
+		// 0. OpenTelemetry GenAI OTLP span line (JSONL resourceSpans or single span with gen_ai.* attributes)
+		if _, hasRS := obj["resourceSpans"]; hasRS {
+			if otlpTurns, harness, model, ok := parseOTLPGenAIObject(obj, redact); ok && len(otlpTurns) > 0 {
+				if sess.Harness == "generic" {
+					sess.Harness = harness
+				}
+				if sess.Model == "" && model != "" {
+					sess.Model = model
+				}
+				for _, t := range otlpTurns {
+					turnIdx++
+					t.Index = turnIdx
+					sess.Turns = append(sess.Turns, t)
+				}
+				continue
+			}
 		}
 
 		// 1. Claude Code format: {"type":"assistant","message":{"model":...,"usage":{...},"content":[...]}}
@@ -300,6 +333,11 @@ func ParseSessionFile(path string, redact bool, priceIn, priceOut float64) (*Ses
 		}
 	}
 
+	finalizeSessionTotals(sess, priceIn, priceOut)
+	return sess, nil
+}
+
+func finalizeSessionTotals(sess *Session, priceIn, priceOut float64) {
 	if sess.Model == "" {
 		sess.Model = "unknown"
 	}
@@ -312,7 +350,248 @@ func ParseSessionFile(path string, redact bool, priceIn, priceOut float64) (*Ses
 		rates := pricing.Lookup(nonEmpty(t.Model, sess.Model), priceIn, priceOut)
 		sess.CostUSD += pricing.CostUSD(rates, t.InputTokens, t.CacheRead, t.CacheWrite, t.OutputTokens, t.ReasoningTokens)
 	}
-	return sess, nil
+}
+
+type otlpSpanRec struct {
+	startNano int64
+	turn      *Turn
+	tool      *ToolEvent
+}
+
+func parseOTLPGenAIJSON(raw []byte, redact bool) ([]Turn, string, string, bool) {
+	var root map[string]any
+	if err := json.Unmarshal(raw, &root); err != nil {
+		return nil, "", "", false
+	}
+	return parseOTLPGenAIObject(root, redact)
+}
+
+func parseOTLPGenAIObject(root map[string]any, redact bool) ([]Turn, string, string, bool) {
+	rsArr, ok := root["resourceSpans"].([]any)
+	if !ok || len(rsArr) == 0 {
+		return nil, "", "", false
+	}
+
+	harness := "otel"
+	defaultModel := ""
+	var recs []otlpSpanRec
+
+	for _, rsAny := range rsArr {
+		rs, ok := rsAny.(map[string]any)
+		if !ok {
+			continue
+		}
+		resAttrs := map[string]any{}
+		if res, ok := rs["resource"].(map[string]any); ok {
+			resAttrs = decodeOTLPAttrs(res["attributes"])
+		}
+		if sys := attrStr(resAttrs, "gen_ai.system", "gen_ai.provider.name", "service.name"); sys != "" && harness == "otel" {
+			harness = "otel:" + sys
+		}
+
+		ssArr, _ := rs["scopeSpans"].([]any)
+		for _, ssAny := range ssArr {
+			ss, ok := ssAny.(map[string]any)
+			if !ok {
+				continue
+			}
+			spans, _ := ss["spans"].([]any)
+			for _, spAny := range spans {
+				sp, ok := spAny.(map[string]any)
+				if !ok {
+					continue
+				}
+				attrs := decodeOTLPAttrs(sp["attributes"])
+				if sys := attrStr(attrs, "gen_ai.system", "gen_ai.provider.name"); sys != "" && (harness == "otel" || strings.HasPrefix(harness, "otel:")) {
+					harness = "otel:" + sys
+				}
+				startNano := parseOTLPNano(sp["startTimeUnixNano"])
+				ts := time.Time{}
+				if startNano > 0 {
+					ts = time.Unix(0, startNano).UTC()
+				}
+				isErr := isOTLPErrorStatus(sp["status"])
+
+				// Tool span (gen_ai.tool.name or execute_tool)
+				toolName := attrStr(attrs, "gen_ai.tool.name", "tool.name")
+				opName := attrStr(attrs, "gen_ai.operation.name")
+				if toolName != "" || opName == "execute_tool" {
+					if toolName == "" {
+						toolName = strField(sp, "name")
+					}
+					tp := attrStr(attrs, "gen_ai.tool.target_path", "code.filepath", "file.path")
+					if redact && tp != "" {
+						tp = filepath.Base(tp)
+					}
+					outTok := int(attrInt(attrs, "gen_ai.tool.output_tokens", "gen_ai.usage.tool_output_tokens"))
+					if outTok == 0 {
+						outTok = tok.Estimate(attrStr(attrs, "gen_ai.tool.output"))
+					}
+					recs = append(recs, otlpSpanRec{
+						startNano: startNano,
+						tool: &ToolEvent{
+							ToolName:     toolName,
+							TargetPath:   tp,
+							IsRead:       isReadTool(toolName),
+							IsWrite:      isWriteTool(toolName),
+							IsError:      isErr,
+							OutputTokens: outTok,
+						},
+					})
+					continue
+				}
+
+				// Model invocation span with gen_ai.usage.* attributes
+				inTok := attrInt(attrs, "gen_ai.usage.input_tokens", "gen_ai.usage.prompt_tokens")
+				outTok := attrInt(attrs, "gen_ai.usage.output_tokens", "gen_ai.usage.completion_tokens")
+				cacheRead := attrInt(attrs, "gen_ai.usage.cache_read_input_tokens", "gen_ai.usage.cache_read.input_tokens")
+				cacheWrite := attrInt(attrs, "gen_ai.usage.cache_creation_input_tokens", "gen_ai.usage.cache_creation.input_tokens")
+				reasoning := attrInt(attrs, "gen_ai.usage.reasoning_tokens")
+				if inTok == 0 && outTok == 0 && cacheRead == 0 && cacheWrite == 0 {
+					continue
+				}
+				model := attrStr(attrs, "gen_ai.response.model", "gen_ai.request.model")
+				if model != "" && defaultModel == "" {
+					defaultModel = model
+				}
+				recs = append(recs, otlpSpanRec{
+					startNano: startNano,
+					turn: &Turn{
+						Timestamp:       ts,
+						Model:           nonEmpty(model, defaultModel),
+						InputTokens:     inTok,
+						CacheRead:       cacheRead,
+						CacheWrite:      cacheWrite,
+						OutputTokens:    outTok,
+						ReasoningTokens: reasoning,
+					},
+				})
+			}
+		}
+	}
+
+	if len(recs) == 0 {
+		return nil, harness, defaultModel, false
+	}
+	sort.SliceStable(recs, func(i, j int) bool {
+		return recs[i].startNano < recs[j].startNano
+	})
+
+	var turns []Turn
+	var pending []ToolEvent
+	for _, r := range recs {
+		if r.turn != nil {
+			t := *r.turn
+			t.Index = len(turns) + 1
+			for i := range pending {
+				pending[i].Turn = t.Index
+			}
+			t.Tools = append(t.Tools, pending...)
+			pending = nil
+			turns = append(turns, t)
+		} else if r.tool != nil {
+			te := *r.tool
+			if len(turns) > 0 {
+				te.Turn = len(turns)
+				turns[len(turns)-1].Tools = append(turns[len(turns)-1].Tools, te)
+			} else {
+				pending = append(pending, te)
+			}
+		}
+	}
+	return turns, harness, defaultModel, len(turns) > 0
+}
+
+func decodeOTLPAttrs(v any) map[string]any {
+	out := map[string]any{}
+	arr, ok := v.([]any)
+	if !ok {
+		return out
+	}
+	for _, item := range arr {
+		kv, ok := item.(map[string]any)
+		if !ok {
+			continue
+		}
+		k := strField(kv, "key")
+		if k == "" {
+			continue
+		}
+		valObj, ok := kv["value"].(map[string]any)
+		if !ok {
+			continue
+		}
+		if s, ok := valObj["stringValue"].(string); ok {
+			out[k] = s
+		} else if iv, ok := valObj["intValue"]; ok {
+			out[k] = iv
+		} else if dv, ok := valObj["doubleValue"]; ok {
+			out[k] = dv
+		} else if bv, ok := valObj["boolValue"]; ok {
+			out[k] = bv
+		}
+	}
+	return out
+}
+
+func attrStr(m map[string]any, keys ...string) string {
+	for _, k := range keys {
+		if v, ok := m[k].(string); ok && strings.TrimSpace(v) != "" {
+			return v
+		}
+	}
+	return ""
+}
+
+func attrInt(m map[string]any, keys ...string) int64 {
+	for _, k := range keys {
+		raw, exists := m[k]
+		if !exists {
+			continue
+		}
+		switch v := raw.(type) {
+		case float64:
+			return int64(v)
+		case int64:
+			return v
+		case int:
+			return int64(v)
+		case string:
+			if n, err := strconv.ParseInt(strings.TrimSpace(v), 10, 64); err == nil {
+				return n
+			}
+		}
+	}
+	return 0
+}
+
+func parseOTLPNano(v any) int64 {
+	switch x := v.(type) {
+	case string:
+		n, _ := strconv.ParseInt(strings.TrimSpace(x), 10, 64)
+		return n
+	case float64:
+		return int64(x)
+	case int64:
+		return x
+	default:
+		return 0
+	}
+}
+
+func isOTLPErrorStatus(v any) bool {
+	m, ok := v.(map[string]any)
+	if !ok {
+		return false
+	}
+	switch c := m["code"].(type) {
+	case float64:
+		return int(c) == 2
+	case string:
+		return strings.Contains(strings.ToUpper(c), "ERROR")
+	default:
+		return false
+	}
 }
 
 // ScanDirectory recursively scans a directory of JSONL session transcripts within the last `days` days.
@@ -334,7 +613,7 @@ func ScanDirectory(root string, days int, redact bool, priceIn, priceOut float64
 			return nil
 		}
 		low := strings.ToLower(d.Name())
-		if !strings.HasSuffix(low, ".jsonl") && !strings.HasSuffix(low, ".ndjson") {
+		if !strings.HasSuffix(low, ".jsonl") && !strings.HasSuffix(low, ".ndjson") && !strings.HasSuffix(low, ".json") {
 			return nil
 		}
 		info, ierr := d.Info()

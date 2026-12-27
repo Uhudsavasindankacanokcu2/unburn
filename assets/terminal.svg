@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 390" width="880" height="390">
+  <rect width="880" height="390" rx="14" fill="#111110"/>
+  <rect x="1" y="1" width="878" height="388" rx="13" fill="none" stroke="#282725" stroke-width="2"/>
+  <rect width="880" height="38" rx="14" fill="#181816"/>
+  <circle cx="24" cy="19" r="6" fill="#ef4444"/>
+  <circle cx="44" cy="19" r="6" fill="#f59e0b"/>
+  <circle cx="64" cy="19" r="6" fill="#10b981"/>
+  <text x="440" y="24" text-anchor="middle" fill="#8a8880" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13">unburn - O(N^2) autopsy, OTLP GenAI &amp; progressive skill split</text>
+  <g font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13.2">
+    <text x="26" y="70" fill="#f59e0b">$ unburn bench</text>
+    <text x="26" y="96" fill="#eceae4">unburn bench (1000 turns, 245.7 KB JSONL):</text>
+    <text x="26" y="120" fill="#c9c6be">  ingest+autopsy: 6.82 ms (146,657 turns/sec, findings=2, cache_hit=97.9%)</text>
+
+    <text x="26" y="160" fill="#f59e0b">$ unburn autopsy otlp-genai-export.json --redact</text>
+    <text x="26" y="184" fill="#ef4444">  [HIGH] BURN-CACHE-BUST  turn 14: cache_read dropped 24,000 -&gt; 1,000 (+25,000 cache_write)</text>
+    <text x="26" y="206" fill="#f59e0b">  [HIGH] BURN-FLOOD       turn 3:  Bash output 14,500 tok x 28 remaining turns = 406,000 tok</text>
+
+    <text x="26" y="246" fill="#f59e0b">$ unburn split CLAUDE.md --out-dir .agents/skills --write</text>
+    <text x="26" y="270" fill="#eceae4">  before=5,420 tok/turn  after=680 tok/turn  saved=4,740 tok/turn (189,600 tok over 40 turns)</text>
+    <text x="26" y="294" fill="#c9c6be">  - database-migrations       1,820 tok  -&gt; .agents/skills/database-migrations/SKILL.md</text>
+    <text x="26" y="316" fill="#c9c6be">  - deployment-runbook        1,640 tok  -&gt; .agents/skills/deployment-runbook/SKILL.md</text>
+    <text x="26" y="354" fill="#10b981">All 22/22 self-tests passed. Static Go binary: 3.1 MB (0 external dependencies).</text>
+  </g>
+</svg>

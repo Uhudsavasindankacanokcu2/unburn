@@ -32,18 +32,18 @@ type Finding struct {
 
 // Report summarizes an offline session trajectory autopsy.
 type Report struct {
-	Path              string            `json:"path"`
-	Harness           string            `json:"harness"`
-	Model             string            `json:"model"`
-	TotalTurns        int               `json:"total_turns"`
-	TotalInput        int64             `json:"total_input_tokens"`
-	TotalCacheRead    int64             `json:"total_cache_read_tokens"`
-	TotalCacheWrite   int64             `json:"total_cache_write_tokens"`
-	TotalOutput       int64             `json:"total_output_tokens"`
-	CacheHitRatioPct  float64           `json:"cache_hit_ratio_pct"`
-	TotalCostUSD      float64           `json:"total_cost_usd"`
-	CompoundingBombs  []CompoundingBomb `json:"compounding_bombs"`
-	Findings          []Finding         `json:"findings"`
+	Path             string            `json:"path"`
+	Harness          string            `json:"harness"`
+	Model            string            `json:"model"`
+	TotalTurns       int               `json:"total_turns"`
+	TotalInput       int64             `json:"total_input_tokens"`
+	TotalCacheRead   int64             `json:"total_cache_read_tokens"`
+	TotalCacheWrite  int64             `json:"total_cache_write_tokens"`
+	TotalOutput      int64             `json:"total_output_tokens"`
+	CacheHitRatioPct float64           `json:"cache_hit_ratio_pct"`
+	TotalCostUSD     float64           `json:"total_cost_usd"`
+	CompoundingBombs []CompoundingBomb `json:"compounding_bombs"`
+	Findings         []Finding         `json:"findings"`
 }
 
 // Analyze inspects a parsed Session for O(N^2) compounding context bombs, prompt-cache busts,

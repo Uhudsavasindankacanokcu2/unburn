@@ -80,9 +80,9 @@ func HandleRequest(line, defaultDir, version string) map[string]any {
 						"inputSchema": map[string]any{
 							"type": "object",
 							"properties": map[string]any{
-								"dir":                   map[string]any{"type": "string"},
-								"probe_mcp":             map[string]any{"type": "boolean"},
-								"max_always_on_tokens":  map[string]any{"type": "integer"},
+								"dir":                  map[string]any{"type": "string"},
+								"probe_mcp":            map[string]any{"type": "boolean"},
+								"max_always_on_tokens": map[string]any{"type": "integer"},
 							},
 						},
 					},
@@ -120,6 +120,20 @@ func HandleRequest(line, defaultDir, version string) map[string]any {
 								"dir":   map[string]any{"type": "string"},
 								"write": map[string]any{"type": "boolean"},
 							},
+						},
+					},
+					{
+						"name":        "unburn_split",
+						"description": "Analyze an oversized CLAUDE.md or AGENTS.md rule file and preview or write progressive SKILL.md extractions with per-turn token savings.",
+						"inputSchema": map[string]any{
+							"type": "object",
+							"properties": map[string]any{
+								"path":       map[string]any{"type": "string"},
+								"out_dir":    map[string]any{"type": "string"},
+								"min_tokens": map[string]any{"type": "integer"},
+								"write":      map[string]any{"type": "boolean"},
+							},
+							"required": []string{"path"},
 						},
 					},
 				},
@@ -213,6 +227,16 @@ func dispatch(name string, args map[string]any, defaultDir string) (string, erro
 			return fmt.Sprintf("Wrote %s:\n\n%s", outPath, content), nil
 		}
 		return content, nil
+	case "unburn_split":
+		p := strArg("path", "")
+		if p == "" {
+			return "", fmt.Errorf("unburn_split requires 'path'")
+		}
+		res, err := workspace.SplitRules(p, strArg("out_dir", ""), intArg("min_tokens", 250), boolArg("write", false))
+		if err != nil {
+			return "", err
+		}
+		return workspace.FormatSplitText(res), nil
 	default:
 		return "", fmt.Errorf("unknown tool %q", name)
 	}

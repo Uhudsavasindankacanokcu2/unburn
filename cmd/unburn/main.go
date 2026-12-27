@@ -19,18 +19,19 @@ import (
 )
 
 var (
-	version = "v1.0.0"
+	version = "v1.1.0"
 	commit  = "dev"
 )
 
-const usageText = `unburn - Offline AI agent token FinOps ledger, O(N^2) turn-tax autopsy, prompt-cache bust detector, and MCP schema profiler
+const usageText = `unburn - Offline AI agent token FinOps ledger, O(N^2) turn-tax autopsy, OTLP GenAI ingest, prompt-cache bust detector, progressive SKILL.md splitter, and MCP schema profiler
 
 Usage:
   unburn workspace [dir] [--probe-mcp] [--max-always-on-tokens 4000] [--fail-on low|medium|high] [--format text|json|sarif]
-  unburn autopsy <session.jsonl> [--redact] [--price-in USD] [--price-out USD] [--format text|json|sarif]
+  unburn autopsy <session.jsonl|otlp.json> [--redact] [--price-in USD] [--price-out USD] [--format text|json|sarif]
   unburn stats [--dir PATH] [--days 30] [--redact] [--price-in USD] [--price-out USD] [--json]
   unburn html [--dir PATH] [--workspace .] [-o unburn.html]
   unburn fix-ignore [dir] [--write]
+  unburn split <CLAUDE.md|AGENTS.md> [--out-dir .agents/skills] [--min-tokens 250] [--write] [--json]
   unburn mcp [--dir .]
   unburn selftest
   unburn bench
@@ -58,6 +59,8 @@ func main() {
 		err = cmdHTML(args)
 	case "fix-ignore":
 		err = cmdFixIgnore(args)
+	case "split":
+		err = cmdSplit(args)
 	case "mcp":
 		err = cmdMCP(args)
 	case "selftest":
@@ -267,6 +270,32 @@ func cmdFixIgnore(args []string) error {
 	return nil
 }
 
+func cmdSplit(args []string) error {
+	fs := flag.NewFlagSet("split", flag.ContinueOnError)
+	outDir := fs.String("out-dir", "", "output directory for extracted progressive SKILL.md files (default: <dir>/.agents/skills)")
+	minTok := fs.Int("min-tokens", 250, "minimum section token weight to extract into a progressive SKILL.md")
+	write := fs.Bool("write", false, "write extracted SKILL.md files and slimmed rule file in place")
+	asJSON := fs.Bool("json", false, "output JSON plan")
+	reordered := reorderFlags(args, map[string]bool{"out-dir": true, "min-tokens": true})
+	if err := fs.Parse(reordered); err != nil {
+		return err
+	}
+	if fs.NArg() == 0 {
+		return fmt.Errorf("usage: unburn split <CLAUDE.md|AGENTS.md> [--out-dir DIR] [--min-tokens 250] [--write] [--json]")
+	}
+	res, err := workspace.SplitRules(fs.Arg(0), *outDir, *minTok, *write)
+	if err != nil {
+		return err
+	}
+	if *asJSON {
+		enc := json.NewEncoder(os.Stdout)
+		enc.SetIndent("", "  ")
+		return enc.Encode(res)
+	}
+	fmt.Print(workspace.FormatSplitText(res))
+	return nil
+}
+
 func cmdMCP(args []string) error {
 	fs := flag.NewFlagSet("mcp", flag.ContinueOnError)
 	dir := fs.String("dir", ".", "default workspace directory")
@@ -336,6 +365,10 @@ func cmdSelftest() error {
 		{"16_workspace_dup_skills", st16DupSkills},
 		{"17_workspace_live_mcp_probe", st17LiveMCPProbe},
 		{"18_sarif_html_and_mcp_roundtrip", st18SarifHTMLMCP},
+		{"19_ingest_otlp_genai_json", st19OTLPGenAIIngest},
+		{"20_autopsy_otlp_cache_and_tool_error", st20OTLPAutopsy},
+		{"21_workspace_split_dry_run", st21SplitDryRun},
+		{"22_workspace_split_write_progressive", st22SplitWrite},
 	}
 	for _, tc := range tests {
 		if err := tc.fn(); err != nil {
@@ -593,7 +626,7 @@ func st17LiveMCPProbe() error {
 	if err != nil {
 		return err
 	}
-	if len(rep.MCPServers) != 1 || !rep.MCPServers[0].Probed || rep.MCPServers[0].ToolCount != 4 || rep.MCPServers[0].TotalTokens < 80 {
+	if len(rep.MCPServers) != 1 || !rep.MCPServers[0].Probed || rep.MCPServers[0].ToolCount != 5 || rep.MCPServers[0].TotalTokens < 80 {
 		return fmt.Errorf("live stdio MCP probe failed: %+v", rep.MCPServers)
 	}
 	return nil
@@ -611,6 +644,132 @@ func st18SarifHTMLMCP() error {
 	resp := mcp.HandleRequest(`{"jsonrpc":"2.0","id":1,"method":"tools/list"}`, ".", version)
 	if resp == nil || resp["result"] == nil {
 		return fmt.Errorf("mcp tools/list failed")
+	}
+	return nil
+}
+
+func st19OTLPGenAIIngest() error {
+	dir, _ := os.MkdirTemp("", "unburn-st19-*")
+	defer os.RemoveAll(dir)
+	otlp := `{
+  "resourceSpans": [{
+    "resource": {"attributes": [{"key": "gen_ai.system", "value": {"stringValue": "anthropic"}}]},
+    "scopeSpans": [{
+      "spans": [
+        {
+          "name": "chat claude-sonnet-4-5",
+          "startTimeUnixNano": "1766815201000000000",
+          "attributes": [
+            {"key": "gen_ai.request.model", "value": {"stringValue": "claude-sonnet-4-5"}},
+            {"key": "gen_ai.usage.input_tokens", "value": {"intValue": "1400"}},
+            {"key": "gen_ai.usage.cache_read_input_tokens", "value": {"intValue": "18000"}},
+            {"key": "gen_ai.usage.output_tokens", "value": {"intValue": "320"}}
+          ]
+        },
+        {
+          "name": "execute_tool",
+          "startTimeUnixNano": "1766815202000000000",
+          "attributes": [
+            {"key": "gen_ai.operation.name", "value": {"stringValue": "execute_tool"}},
+            {"key": "gen_ai.tool.name", "value": {"stringValue": "Read"}},
+            {"key": "gen_ai.tool.target_path", "value": {"stringValue": "/repo/internal/db.go"}},
+            {"key": "gen_ai.tool.output_tokens", "value": {"intValue": "1800"}}
+          ]
+        }
+      ]
+    }]
+  }]
+}`
+	p := writeTemp(dir, "trace.json", otlp)
+	s, err := ingest.ParseSessionFile(p, true, 0, 0)
+	if err != nil || s.Harness != "otel:anthropic" || len(s.Turns) != 1 || s.CacheRead != 18000 || len(s.Turns[0].Tools) != 1 {
+		return fmt.Errorf("otlp ingest failed: %+v err=%v", s, err)
+	}
+	if s.Turns[0].Tools[0].TargetPath != "db.go" {
+		return fmt.Errorf("expected redacted basename db.go, got %q", s.Turns[0].Tools[0].TargetPath)
+	}
+	return nil
+}
+
+func st20OTLPAutopsy() error {
+	dir, _ := os.MkdirTemp("", "unburn-st20-*")
+	defer os.RemoveAll(dir)
+	otlp := `{
+  "resourceSpans": [{
+    "scopeSpans": [{
+      "spans": [
+        {
+          "name": "gen_ai.chat",
+          "startTimeUnixNano": "1766815201000000000",
+          "attributes": [
+            {"key": "gen_ai.system", "value": {"stringValue": "openai"}},
+            {"key": "gen_ai.request.model", "value": {"stringValue": "gpt-5"}},
+            {"key": "gen_ai.usage.input_tokens", "value": {"intValue": "400"}},
+            {"key": "gen_ai.usage.cache_read_input_tokens", "value": {"intValue": "22000"}},
+            {"key": "gen_ai.usage.output_tokens", "value": {"intValue": "150"}}
+          ]
+        },
+        {
+          "name": "gen_ai.chat",
+          "startTimeUnixNano": "1766815205000000000",
+          "attributes": [
+            {"key": "gen_ai.request.model", "value": {"stringValue": "gpt-5"}},
+            {"key": "gen_ai.usage.input_tokens", "value": {"intValue": "23000"}},
+            {"key": "gen_ai.usage.cache_read_input_tokens", "value": {"intValue": "500"}},
+            {"key": "gen_ai.usage.cache_creation_input_tokens", "value": {"intValue": "23000"}},
+            {"key": "gen_ai.usage.output_tokens", "value": {"intValue": "180"}}
+          ]
+        }
+      ]
+    }]
+  }]
+}`
+	_ = writeTemp(dir, "otlp-bust.json", otlp)
+	sessions, err := ingest.ScanDirectory(dir, 0, true, 0, 0)
+	if err != nil || len(sessions) != 1 {
+		return fmt.Errorf("ScanDirectory did not pick up OTLP .json: len=%d err=%v", len(sessions), err)
+	}
+	rep := autopsy.Analyze(sessions[0], 0, 0)
+	if !hasRule(rep.Findings, "BURN-CACHE-BUST") {
+		return fmt.Errorf("expected BURN-CACHE-BUST on OTLP trace, got %+v", rep.Findings)
+	}
+	return nil
+}
+
+func st21SplitDryRun() error {
+	dir, _ := os.MkdirTemp("", "unburn-st21-*")
+	defer os.RemoveAll(dir)
+	heavy := strings.Repeat("Always run staging migration dry-runs and inspect lock timeouts carefully before applying schema changes. ", 45)
+	doc := "# Project Rules\n\nKeep changes minimal.\n\n## Core Rules\n\nRun unit tests.\n\n## Database Migrations\n\n" + heavy + "\n\n```bash\n## not a heading inside code fence\necho ok\n```\n"
+	p := writeTemp(dir, "CLAUDE.md", doc)
+	res, err := workspace.SplitRules(p, filepath.Join(dir, "skills"), 200, false)
+	if err != nil {
+		return err
+	}
+	if len(res.Extracted) != 1 || res.Extracted[0].Slug != "database-migrations" || res.SavedPerTurn <= 0 || res.Written {
+		return fmt.Errorf("unexpected dry-run split result: %+v", res)
+	}
+	return nil
+}
+
+func st22SplitWrite() error {
+	dir, _ := os.MkdirTemp("", "unburn-st22-*")
+	defer os.RemoveAll(dir)
+	heavy := strings.Repeat("Verify blue-green rollback checkpoints, canary latency SLOs, and traffic drain thresholds on every production release. ", 45)
+	doc := "# Repo Guide\n\nShort intro.\n\n## Release Runbook\n\n" + heavy + "\n"
+	p := writeTemp(dir, "AGENTS.md", doc)
+	outDir := filepath.Join(dir, ".agents", "skills")
+	res, err := workspace.SplitRules(p, outDir, 200, true)
+	if err != nil || !res.Written || len(res.Extracted) != 1 {
+		return fmt.Errorf("split --write failed: %+v err=%v", res, err)
+	}
+	skBytes, err := os.ReadFile(filepath.Join(outDir, "release-runbook", "SKILL.md"))
+	if err != nil || !strings.Contains(string(skBytes), "name: release-runbook") {
+		return fmt.Errorf("missing generated SKILL.md: %v", err)
+	}
+	slimBytes, err := os.ReadFile(p)
+	if err != nil || !strings.Contains(string(slimBytes), "## Progressive Skills") {
+		return fmt.Errorf("root file missing Progressive Skills pointer: %v", err)
 	}
 	return nil
 }

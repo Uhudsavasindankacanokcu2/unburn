@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 460 112" width="460" height="112">
+  <defs>
+    <linearGradient id="ub-l" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#d97706"/>
+      <stop offset="100%" stop-color="#dc2626"/>
+    </linearGradient>
+  </defs>
+  <rect x="4" y="8" width="96" height="96" rx="22" fill="#f8f7f3" stroke="#c7c4bc" stroke-width="2"/>
+  <path d="M 52 24 C 66 40 72 52 72 64 C 72 76 63 86 52 86 C 41 86 32 76 32 64 C 32 54 38 44 46 34 C 46 46 52 50 56 44 C 58 38 56 30 52 24 Z" fill="none" stroke="url(#ub-l)" stroke-width="4" stroke-linejoin="round"/>
+  <line x1="26" y1="84" x2="78" y2="28" stroke="#111110" stroke-width="4" stroke-linecap="round"/>
+  <text x="120" y="60" fill="#111110" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="44" font-weight="750" letter-spacing="-1">unburn</text>
+  <text x="122" y="88" fill="#615e57" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13.5">agent token finops, OTLP GenAI &amp; skill splitter</text>
+</svg>
