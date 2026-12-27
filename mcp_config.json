@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "unburn": {
+      "command": "unburn",
+      "args": ["mcp"]
+    }
+  }
+}

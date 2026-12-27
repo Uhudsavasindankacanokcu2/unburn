@@ -1,0 +1,23 @@
+name: "unburn workspace context budget check"
+description: "Audit CLAUDE.md/AGENTS.md always-on token footprint, volatile prompt-cache busters, and missing agent ignore fences"
+inputs:
+  dir:
+    description: "Directory to audit"
+    required: false
+    default: "."
+  max-always-on-tokens:
+    description: "Maximum always-on rule token budget"
+    required: false
+    default: "4000"
+  fail-on:
+    description: "Fail CI at severity: low, medium, high"
+    required: false
+    default: "high"
+runs:
+  using: "composite"
+  steps:
+    - name: Build and run unburn
+      shell: bash
+      run: |
+        (cd "${{ github.action_path }}" && go build -o "${{ runner.temp }}/unburn" ./cmd/unburn)
+        "${{ runner.temp }}/unburn" workspace "${{ inputs.dir }}" --max-always-on-tokens "${{ inputs.max-always-on-tokens }}" --fail-on "${{ inputs.fail-on }}"

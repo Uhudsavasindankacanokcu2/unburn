@@ -1,0 +1,5 @@
+- id: unburn-workspace
+  name: unburn workspace context budget gate
+  entry: unburn workspace --fail-on high .
+  language: system
+  pass_filenames: false
